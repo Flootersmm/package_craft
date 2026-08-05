@@ -1,0 +1,33 @@
+modLoader="javafml"
+loaderVersion="[43,)"
+license="MIT"
+
+[[mods]]
+    modId="packagecraft"
+    version="1.0-1.20.1"
+    displayName="Package Craft"
+    authors="Flooter"
+    description='''
+Use packages as crafting ingredients to bulk craft. 
+'''
+
+[[dependencies.packagecraft]]
+    modId="forge"
+    mandatory=true
+    versionRange="[43,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.packagecraft]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1]"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.packagecraft]]
+    modId="packages"
+    mandatory=true
+    versionRange="[1,)"
+    ordering="NONE"
+    side="BOTH"
