@@ -4,6 +4,7 @@ import agency.highlysuspect.packages.craftful.junk.PackageContainer;
 import agency.highlysuspect.packages.craftful.junk.PackageStyle;
 import java.util.Optional;
 import net.flooter.packagecraft.PackageCraftMod;
+import net.flooter.packagecraft.compat.CeCompat;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
@@ -18,10 +19,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.CustomRecipe;
+import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.server.ServerLifecycleHooks;
 
@@ -63,14 +66,10 @@ public class PackageCraftingRecipe extends CustomRecipe {
       hasAny = true;
     }
 
-    // no slot is valid
     if (!hasAny) return false;
 
-    // a fake crafting grid with the underlying recipe
-    // this is important, check the method
     CraftingContainer pkg_container = createCraftingContainer(container);
-    Optional<CraftingRecipe> match =
-        level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, pkg_container, level);
+    Optional<CraftingRecipe> match = findRecipe(level.getRecipeManager(), pkg_container, level);
 
     // if the package contains a package etc we break out, no recursion
     return match.map(r -> !(r instanceof PackageCraftingRecipe)).orElse(false);
@@ -83,7 +82,6 @@ public class PackageCraftingRecipe extends CustomRecipe {
    */
   @Override
   public ItemStack assemble(CraftingContainer container, RegistryAccess access) {
-    // use the server's recipes
     var server = ServerLifecycleHooks.getCurrentServer();
     if (server == null) return ItemStack.EMPTY;
 
@@ -112,25 +110,16 @@ public class PackageCraftingRecipe extends CustomRecipe {
 
     if (minCount == Integer.MAX_VALUE || minCount <= 0) return ItemStack.EMPTY;
 
-    // a fake crafting grid with the underlying recipe
-    // this is important, check the method
     CraftingContainer pkg_container = createCraftingContainer(container);
     Optional<CraftingRecipe> match =
-        server
-            .getRecipeManager()
-            .getRecipeFor(RecipeType.CRAFTING, pkg_container, server.overworld());
+        findRecipe(server.getRecipeManager(), pkg_container, server.overworld());
 
-    if (match.isEmpty()) return ItemStack.EMPTY; // invalid recipe
+    if (match.isEmpty()) return ItemStack.EMPTY;
 
-    // what does the recipe create?
     ItemStack output = match.get().assemble(pkg_container, access);
-    if (output.isEmpty()) return ItemStack.EMPTY; // invalid recipe
+    if (output.isEmpty()) return ItemStack.EMPTY;
 
-    // it's possible to exceed 512 items, like 64 ingots -> nuggets
-    // in that case we floor so we never exceed 512
     int runs = capToPackageCapacity(minCount, output);
-
-    // a single package containing the result, with inherited style
     return wrapInPackage(
         output.copyWithCount(1), runs * output.getCount(), style != null ? style : DEFAULT_STYLE);
   }
@@ -144,14 +133,20 @@ public class PackageCraftingRecipe extends CustomRecipe {
    */
   @Override
   public NonNullList<ItemStack> getRemainingItems(CraftingContainer container) {
-    // find raw minimum count
+    // find raw minimum count, and grab the style from the first valid package (same as assemble())
     int minCount = Integer.MAX_VALUE;
+    PackageStyle style = null;
     for (int i = 0; i < container.getContainerSize(); i++) {
       ItemStack stack = container.getItem(i);
       if (stack.isEmpty()) continue;
 
       PackageContainer pkg = PackageContainer.fromItemStack(stack, true);
       if (pkg != null) minCount = Math.min(minCount, pkg.getCount());
+
+      if (style == null) {
+        PackageStyle s = PackageStyle.fromItemStack(stack);
+        if (s != null && s != PackageStyle.ERROR_LOL) style = s;
+      }
     }
 
     // by default we assume nothing remaining (probable with automations)
@@ -159,7 +154,6 @@ public class PackageCraftingRecipe extends CustomRecipe {
         NonNullList.withSize(container.getContainerSize(), ItemStack.EMPTY);
     if (minCount == Integer.MAX_VALUE) return remaining;
 
-    // apply same capacity cap from `assemble()`, so we consume the same amount
     int consumed = effectiveMinCount(container, minCount);
     for (int i = 0; i < container.getContainerSize(); i++) {
       ItemStack stack = container.getItem(i);
@@ -196,10 +190,43 @@ public class PackageCraftingRecipe extends CustomRecipe {
     return PackageCraftMod.PACKAGE_CRAFTING.get();
   }
 
-  /** Check if an itemstack is a package */
+  /** Checked after mods are loaded */
+  private static Boolean ceLoaded = null;
+
+  /** Check is CE is loaded when the ModList is finalised */
+  private static boolean isCeLoaded() {
+    if (ceLoaded == null) ceLoaded = ModList.get().isLoaded("compressedengineering");
+    return ceLoaded;
+  }
+
+  /**
+   * Finds a matching CraftingRecipe across vanilla and any compatible mods, if present.
+   *
+   * <p>Vanilla is always tried first. Other mods are checked in sequence and compatibility classes
+   * used if present.
+   */
+  private static Optional<CraftingRecipe> findRecipe(
+      RecipeManager manager, CraftingContainer container, Level level) {
+    Optional<CraftingRecipe> vanilla = manager.getRecipeFor(RecipeType.CRAFTING, container, level);
+
+    if (vanilla.isPresent()) return vanilla;
+
+    // compatibilities
+    if (isCeLoaded()) {
+      return CeCompat.findRecipe(manager, container, level);
+    }
+
+    // god help you
+    return Optional.empty();
+  }
+
+  /** Cached, rather than checking forge registry for packages being present every craft */
+  private static Item cachedPackageItem = null;
+
+  /** Check if an itemstack is a package (ignoring contents) */
   private static boolean isPackage(ItemStack stack) {
-    Item pkg = ForgeRegistries.ITEMS.getValue(PACKAGE_ID);
-    return pkg != null && stack.is(pkg);
+    if (cachedPackageItem == null) cachedPackageItem = ForgeRegistries.ITEMS.getValue(PACKAGE_ID);
+    return cachedPackageItem != null && stack.is(cachedPackageItem);
   }
 
   /**
@@ -244,25 +271,25 @@ public class PackageCraftingRecipe extends CustomRecipe {
     return pkg_container;
   }
 
-  /** Ensure that a package isn't created with more than its capacity of items */
+  /**
+   * Caps the number of recipe runs so the output package never exceeds its capacity.
+   *
+   * <p>`maxStackAmountAllowed` caps per-slot to the item's own stack limit (e.g. 1 for
+   * non-stackable items), so the real ceiling is SLOT_COUNT * min(item.maxStackSize, 64).
+   */
   private static int capToPackageCapacity(int runs, ItemStack result) {
     if (result.isEmpty() || runs <= 0) return runs;
     int maxCapacity =
         new PackageContainer().maxStackAmountAllowed(result) * PackageContainer.SLOT_COUNT;
-    // floor result to exclude the last craft that would push us beyond max cap
     return Math.max(1, Math.min(runs, maxCapacity / result.getCount()));
   }
 
-  /** Gets recipe output amount with capacity cap applied */
   private static int effectiveMinCount(CraftingContainer container, int minCount) {
-    // use the server's recipes
     var server = ServerLifecycleHooks.getCurrentServer();
     if (server == null) return minCount;
 
     CraftingContainer pkg_container = createCraftingContainer(container);
-    return server
-        .getRecipeManager()
-        .getRecipeFor(RecipeType.CRAFTING, pkg_container, server.overworld())
+    return findRecipe(server.getRecipeManager(), pkg_container, server.overworld())
         .map(r -> capToPackageCapacity(minCount, r.getResultItem(server.registryAccess())))
         .orElse(minCount);
   }
@@ -283,8 +310,9 @@ public class PackageCraftingRecipe extends CustomRecipe {
   private static ItemStack wrapInPackage(ItemStack contentType, int count, PackageStyle style) {
     // https://github.com/quat1024/mods/blob/2f0c5d26d8154789d1ef8464c606509cb5c7e1c2/vanilla/src/packages1_20_1/java/agency/highlysuspect/packages/craftful/junk/PackageContainer.java#L378
 
-    Item packageItem = ForgeRegistries.ITEMS.getValue(PACKAGE_ID);
-    if (packageItem == null) return ItemStack.EMPTY;
+    if (cachedPackageItem == null) cachedPackageItem = ForgeRegistries.ITEMS.getValue(PACKAGE_ID);
+    if (cachedPackageItem == null) return ItemStack.EMPTY;
+    Item packageItem = cachedPackageItem;
 
     ItemStack pkg = new ItemStack(packageItem);
     CompoundTag stackTag = contentType.save(new CompoundTag()); // id, count, tag

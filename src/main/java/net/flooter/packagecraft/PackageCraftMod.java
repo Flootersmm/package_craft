@@ -1,10 +1,13 @@
 package net.flooter.packagecraft;
 
+import net.flooter.packagecraft.compat.IeCompat;
 import net.flooter.packagecraft.recipe.PackageCraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraft.world.item.crafting.SimpleCraftingRecipeSerializer;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -28,5 +31,14 @@ public class PackageCraftMod {
   public PackageCraftMod(FMLJavaModLoadingContext context) {
     IEventBus modBus = context.getModEventBus();
     RECIPE_SERIALIZERS.register(modBus);
+    modBus.addListener(this::commonSetup);
+  }
+
+  // for iecompat, and cecompat on top of it as a bonus, we have to mess with ie adapters
+  // see compat/IeCompat.java
+  private void commonSetup(FMLCommonSetupEvent event) {
+    if (ModList.get().isLoaded("immersiveengineering")) {
+      IeCompat.registerAdapter();
+    }
   }
 }

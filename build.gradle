@@ -4,7 +4,7 @@ plugins {
     id 'net.minecraftforge.gradle' version '5.1.+'
 }
 
-version = '1.0-1.20.1'
+version = '1.1-1.20.1'
 group = 'net.flooter.packagecraft'
 archivesBaseName = 'package-craft'
 
@@ -48,6 +48,8 @@ repositories {
 dependencies {
     minecraft "net.minecraftforge:forge:1.20.1-${forge_version}"
     compileOnly files('../Compression-New-Mods/packages-1.20.1-forge-2025.12.23.jar')
+    compileOnly files('../Compression-New-Mods/compressedengineering-1.4.8.jar')
+    compileOnly files('../Compression-New-Mods/ImmersiveEngineering-1.20.1-10.2.0-183.jar')
 }
 
 jar {
